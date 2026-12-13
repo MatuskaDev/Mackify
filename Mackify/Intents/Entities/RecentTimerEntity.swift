@@ -18,15 +18,19 @@ struct RecentTimerEntity: IndexedEntity {
     var projectName: String?
     var projectColor: String?
     var projectID: String?
+    var lastUsedAt: Date
 
     var displayRepresentation: DisplayRepresentation {
+        let description = taskDescription.isEmpty ? "No description" : taskDescription
+        var title = description
         var subtitle: String?
         if let project = projectName {
+            title = "\(description) – \(project)"
             subtitle = "Project: \(project)"
         }
 
         return DisplayRepresentation(
-            title: "\(taskDescription.isEmpty ? "No description" : taskDescription)",
+            title: "\(title)",
             subtitle: subtitle.map { LocalizedStringResource(stringLiteral: $0) },
             image: .init(systemName: "hourglass.badge.plus")
         )
@@ -39,6 +43,9 @@ struct RecentTimerEntity: IndexedEntity {
             keywords.append(projectName)
         }
         attributeSet.keywords = keywords
+        // Bias Spotlight's ranking toward recency so suggestions sort by most recently used, not by title.
+        attributeSet.lastUsedDate = lastUsedAt
+        attributeSet.contentModificationDate = lastUsedAt
         return attributeSet
     }
 }

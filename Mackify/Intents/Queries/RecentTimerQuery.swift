@@ -63,7 +63,8 @@ struct RecentTimerQuery: EntityStringQuery {
                 taskDescription: timer.taskDescription,
                 projectName: timer.projectName,
                 projectColor: timer.projectColor,
-                projectID: timer.projectId
+                projectID: timer.projectId,
+                lastUsedAt: timer.lastUsedAt
             )
         }
     }
