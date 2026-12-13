@@ -26,10 +26,6 @@ jobs:
     timeout-minutes: 60
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      ARCHIVE_PATH: ${{ runner.temp }}/Mackify.xcarchive
-      EXPORT_PATH: ${{ runner.temp }}/export
-      KEYCHAIN_PATH: ${{ runner.temp }}/signing.keychain-db
-      NOTARY_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
       NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
       NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
     steps:
@@ -41,8 +37,15 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: Determine version
+      - name: Determine version and paths
         run: |
+          {
+            echo "ARCHIVE_PATH=$RUNNER_TEMP/Mackify.xcarchive"
+            echo "EXPORT_PATH=$RUNNER_TEMP/export"
+            echo "KEYCHAIN_PATH=$RUNNER_TEMP/signing.keychain-db"
+            echo "NOTARY_KEY_PATH=$RUNNER_TEMP/AuthKey.p8"
+          } >> "$GITHUB_ENV"
+
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
