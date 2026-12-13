@@ -1,6 +1,6 @@
 //
 //  NotificationManager.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
@@ -11,6 +11,9 @@ import UserNotifications
 final class NotificationManager: NSObject {
     static let shared = NotificationManager()
 
+    nonisolated private static let reminderCategory = "TIMER_REMINDER"
+    nonisolated private static let startTimerAction = "START_TIMER"
+
     private var reminderTimer: Timer?
     private weak var appState: AppState?
 
@@ -18,95 +21,94 @@ final class NotificationManager: NSObject {
         super.init()
     }
 
+    /// Connects the manager to the app state and registers it as the notification delegate.
     func setUp(appState: AppState) {
         self.appState = appState
+
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+
+        let startAction = UNNotificationAction(
+            identifier: Self.startTimerAction,
+            title: "Start Timer",
+            options: []
+        )
+        let category = UNNotificationCategory(
+            identifier: Self.reminderCategory,
+            actions: [startAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        center.setNotificationCategories([category])
     }
 
     // MARK: - Authorization
 
     func requestAuthorization() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-
         do {
-            let granted = try await center.requestAuthorization(options: [.alert, .sound, .badge])
-            return granted
+            return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         } catch {
-            print("Error requesting notification authorization: \(error)")
+            Log.notifications.error("Authorization request failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
     }
 
-    func checkAuthorizationStatus() async -> Bool {
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        return settings.authorizationStatus == .authorized
+    private func isAuthorized() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+    }
+
+    private func deliver(_ content: UNMutableNotificationContent, prefix: String) async {
+        guard await isAuthorized() else { return }
+        let request = UNNotificationRequest(
+            identifier: "\(prefix)-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            Log.notifications.error("Failed to deliver notification: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Timer Notifications
 
     func notifyTimerStarted(description: String, projectName: String?) {
-        Task {
-            guard await checkAuthorizationStatus() else { return }
-
-            let content = UNMutableNotificationContent()
-            content.title = "Timer Started"
-            content.body = description.isEmpty ? "Working on a task" : description
-
-            if let project = projectName {
-                content.subtitle = project
-            }
-
-            content.sound = .default
-
-            let request = UNNotificationRequest(
-                identifier: "timer-started-\(UUID().uuidString)",
-                content: content,
-                trigger: nil // Immediate
-            )
-
-            try? await UNUserNotificationCenter.current().add(request)
+        let content = UNMutableNotificationContent()
+        content.title = "Timer Started"
+        content.body = description.isEmpty ? "Working on a task" : description
+        if let projectName {
+            content.subtitle = projectName
         }
+
+        Task { await deliver(content, prefix: "timer-started") }
     }
 
     func notifyTimerStopped(duration: TimeInterval, description: String) {
-        Task {
-            guard await checkAuthorizationStatus() else { return }
+        let hours = Int(duration) / 3600
+        let minutes = Int(duration) / 60 % 60
+        let formattedDuration = hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
 
-            let content = UNMutableNotificationContent()
-            content.title = "Timer Stopped"
+        let content = UNMutableNotificationContent()
+        content.title = "Timer Stopped"
+        content.body = "Tracked \(formattedDuration) on \(description.isEmpty ? "your task" : description)"
 
-            let hours = Int(duration) / 3600
-            let minutes = Int(duration) / 60 % 60
-            let formattedDuration: String
-
-            if hours > 0 {
-                formattedDuration = String(format: "%dh %dm", hours, minutes)
-            } else {
-                formattedDuration = String(format: "%dm", minutes)
-            }
-
-            content.body = "Tracked \(formattedDuration) on \(description.isEmpty ? "your task" : description)"
-            content.sound = .default
-
-            let request = UNNotificationRequest(
-                identifier: "timer-stopped-\(UUID().uuidString)",
-                content: content,
-                trigger: nil
-            )
-
-            try? await UNUserNotificationCenter.current().add(request)
-        }
+        Task { await deliver(content, prefix: "timer-stopped") }
     }
 
     // MARK: - Reminder Notifications
 
+    /// Reminds the user to track time every `interval` seconds while no timer is running.
     func startPeriodicReminders(interval: TimeInterval, enabled: Bool) {
         stopPeriodicReminders()
 
         guard enabled, interval > 0 else { return }
 
-        reminderTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            self?.checkAndSendReminder()
+        reminderTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
+            Task { @MainActor in
+                NotificationManager.shared.sendReminderIfIdle()
+            }
         }
     }
 
@@ -115,106 +117,42 @@ final class NotificationManager: NSObject {
         reminderTimer = nil
     }
 
-    private func checkAndSendReminder() {
-        guard let appState = appState else { return }
-
-        // Only send reminder if no timer is running
-        if !appState.isTimerRunning {
-            Task {
-                await sendReminder()
-            }
-        }
-    }
-
-    private func sendReminder() async {
-        guard await checkAuthorizationStatus() else { return }
+    private func sendReminderIfIdle() {
+        guard let appState, appState.isConfigured, !appState.isTimerRunning else { return }
 
         let content = UNMutableNotificationContent()
         content.title = "Time Tracking Reminder"
-        content.body = "Don't forget to track your time!"
+        content.body = "No timer is running. Don't forget to track your time!"
         content.sound = .default
-        content.categoryIdentifier = "TIMER_REMINDER"
+        content.categoryIdentifier = Self.reminderCategory
 
-        // Add action to start timer directly from notification
-        let startAction = UNNotificationAction(
-            identifier: "START_TIMER",
-            title: "Start Timer",
-            options: .foreground
-        )
-
-        let category = UNNotificationCategory(
-            identifier: "TIMER_REMINDER",
-            actions: [startAction],
-            intentIdentifiers: [],
-            options: []
-        )
-
-        UNUserNotificationCenter.current().setNotificationCategories([category])
-
-        let request = UNNotificationRequest(
-            identifier: "timer-reminder-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-
-        try? await UNUserNotificationCenter.current().add(request)
+        Task { await deliver(content, prefix: "timer-reminder") }
     }
 
-    // MARK: - Schedule Specific Reminder
-
-    func scheduleTimerReminder(after interval: TimeInterval) {
-        Task {
-            guard await checkAuthorizationStatus() else { return }
-
-            let content = UNMutableNotificationContent()
-            content.title = "Check Your Timer"
-            content.body = "Your timer has been running for a while. Everything ok?"
-            content.sound = .default
-
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-
-            let request = UNNotificationRequest(
-                identifier: "timer-check-\(UUID().uuidString)",
-                content: content,
-                trigger: trigger
-            )
-
-            try? await UNUserNotificationCenter.current().add(request)
+    fileprivate func handleStartTimerAction() async {
+        do {
+            try await appState?.startTimer(description: "")
+        } catch {
+            Log.notifications.error("Failed to start timer from notification: \(error.localizedDescription, privacy: .public)")
         }
-    }
-
-    func cancelAllScheduledNotifications() {
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-    }
-
-    deinit {
-        stopPeriodicReminders()
     }
 }
 
 // MARK: - UNUserNotificationCenterDelegate
 extension NotificationManager: UNUserNotificationCenterDelegate {
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        if response.actionIdentifier == "START_TIMER" {
-            // Start a new timer
-            Task {
-                try? await appState?.startTimer(description: "")
-            }
-        }
-
-        completionHandler()
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == Self.startTimerAction else { return }
+        await handleStartTimerAction()
     }
 
-    func userNotificationCenter(
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        // Show notification even when app is in foreground
-        completionHandler([.banner, .sound])
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        // Show banners even while the menu bar popover is open.
+        [.banner, .sound]
     }
 }
