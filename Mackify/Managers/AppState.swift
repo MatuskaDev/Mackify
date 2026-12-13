@@ -5,6 +5,7 @@
 //  Created by Lukáš Matuška on 14.02.2026.
 //
 
+import OSLog
 import Foundation
 import SwiftData
 import Observation

@@ -5,6 +5,7 @@
 //  Created by Lukáš Matuška on 11.02.2026.
 //
 
+import OSLog
 import Foundation
 import UserNotifications
 
