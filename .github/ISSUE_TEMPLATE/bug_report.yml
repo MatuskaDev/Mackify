@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Mackify doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the menu bar popover
+        2. …
+  - type: input
+    id: mackify-version
+    attributes:
+      label: Mackify version
+      description: Settings › About
+      placeholder: 1.0.0 (12)
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      placeholder: macOS 26.2
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. In Console.app, filter by the `dev.matuska.Mackify` subsystem. Please remove anything private before pasting.
+      render: text
