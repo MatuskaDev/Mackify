@@ -23,11 +23,14 @@ jobs:
   release:
     name: Build, sign and notarize
     runs-on: macos-26
-    timeout-minutes: 60
+    # Apple's notary queue can take hours for a new developer account's first
+    # submissions, so leave room beyond the build itself.
+    timeout-minutes: 210
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
       NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      NOTARY_MAX_WAIT_MINUTES: 150
     steps:
       - uses: actions/checkout@v5
 
@@ -117,14 +120,7 @@ jobs:
             -exportPath "$EXPORT_PATH"
           codesign --verify --deep --strict --verbose=2 "$EXPORT_PATH/Mackify.app"
 
-      - name: Notarize and staple app
-        run: |
-          ditto -c -k --keepParent "$EXPORT_PATH/Mackify.app" "$RUNNER_TEMP/Mackify-notarize.zip"
-          scripts/notarize.sh "$RUNNER_TEMP/Mackify-notarize.zip"
-          xcrun stapler staple "$EXPORT_PATH/Mackify.app"
-          spctl --assess --type execute --verbose=2 "$EXPORT_PATH/Mackify.app"
-
-      - name: Create DMG and ZIP
+      - name: Create and sign DMG
         run: |
           mkdir -p dist "$RUNNER_TEMP/dmg"
           cp -R "$EXPORT_PATH/Mackify.app" "$RUNNER_TEMP/dmg/"
@@ -134,11 +130,20 @@ jobs:
           hdiutil create -volname "Mackify" -srcfolder "$RUNNER_TEMP/dmg" -ov -format UDZO "$DMG"
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep "Developer ID Application" | head -1 | awk '{print $2}')
           codesign --sign "$IDENTITY" --keychain "$KEYCHAIN_PATH" --timestamp "$DMG"
+
+      # Notarizing the DMG also notarizes the app inside it, so a single
+      # submission is enough (and halves the time spent waiting on Apple).
+      - name: Notarize DMG and staple
+        run: |
+          DMG="dist/Mackify-$VERSION.dmg"
           scripts/notarize.sh "$DMG"
           xcrun stapler staple "$DMG"
+          xcrun stapler staple "$EXPORT_PATH/Mackify.app"
+          spctl --assess --type execute --verbose=2 "$EXPORT_PATH/Mackify.app"
 
+      - name: Create ZIP and checksums
+        run: |
           ditto -c -k --keepParent "$EXPORT_PATH/Mackify.app" "dist/Mackify-$VERSION.zip"
-
           (cd dist && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Upload build artifact
