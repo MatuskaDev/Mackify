@@ -1,6 +1,6 @@
 //
 //  RecentTimer.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
@@ -37,5 +37,10 @@ final class RecentTimer {
         self.lastUsedAt = lastUsedAt
         self.useCount = useCount
         self.workspaceId = workspaceId
+    }
+
+    /// Recent timers are keyed by description + project so repeated work collapses into one entry.
+    static func makeID(description: String, projectId: String?) -> String {
+        "\(description)-\(projectId ?? "no-project")"
     }
 }

@@ -24,9 +24,19 @@ struct ClockifyAppShortcuts: AppShortcutsProvider {
         
         AppShortcut(
             intent: ContinueTimerIntent(),
-            phrases: ["Continue timer in \(.applicationName)",],
-            shortTitle: "Continue timer",
+            phrases: ["Continue timer in \(.applicationName)"],
+            shortTitle: "Continue Timer",
             systemImageName: "clock.fill"
+        )
+
+        AppShortcut(
+            intent: StopTimerIntent(),
+            phrases: [
+                "Stop timer in \(.applicationName)",
+                "Stop tracking in \(.applicationName)"
+            ],
+            shortTitle: "Stop Timer",
+            systemImageName: "stop.fill"
         )
     }
 }

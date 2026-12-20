@@ -36,6 +36,10 @@ struct MackifyApp: App {
         appState.modelContext = sharedModelContainer.mainContext
         _appState = State(initialValue: appState)
         AppDependencyManager.shared.add(dependency: appState)
+
+        Task {
+            await appState.start()
+        }
     }
     
     var body: some Scene {

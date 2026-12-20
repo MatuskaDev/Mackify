@@ -1,6 +1,6 @@
 //
 //  ClockifyAPIClient.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
@@ -10,10 +10,12 @@ import Foundation
 enum ClockifyAPIError: LocalizedError {
     case invalidURL
     case unauthorized
+    case notFound
     case networkError(Error)
     case decodingError(Error)
     case serverError(statusCode: Int, message: String?)
     case noAPIKey
+    case notConfigured
 
     var errorDescription: String? {
         switch self {
@@ -21,6 +23,8 @@ enum ClockifyAPIError: LocalizedError {
             return "Invalid API URL"
         case .unauthorized:
             return "Unauthorized. Please check your API key in Settings."
+        case .notFound:
+            return "The requested item was not found."
         case .networkError(let error):
             return "Network error: \(error.localizedDescription)"
         case .decodingError(let error):
@@ -29,23 +33,36 @@ enum ClockifyAPIError: LocalizedError {
             return "Server error (\(statusCode)): \(message ?? "Unknown error")"
         case .noAPIKey:
             return "No API key found. Please add your API key in Settings."
+        case .notConfigured:
+            return "Mackify isn't connected to Clockify yet. Open Settings to add your API key."
         }
+    }
+
+    /// Whether the error means the device couldn't reach Clockify at all.
+    var isConnectivityError: Bool {
+        if case .networkError = self { return true }
+        return false
     }
 }
 
 protocol ClockifyAPIClientProtocol {
-    func getCurrentUser() async throws -> ClockifyUser
+    func getCurrentUser(apiKey: String?) async throws -> ClockifyUser
     func getWorkspaces() async throws -> [ClockifyWorkspace]
     func getProjects(workspaceId: String) async throws -> [ClockifyProject]
     func getCurrentTimer(workspaceId: String, userId: String) async throws -> ClockifyTimeEntry?
     func getTimeEntries(workspaceId: String, userId: String, pageSize: Int) async throws -> [ClockifyTimeEntry]
     func startTimeEntry(workspaceId: String, userId: String, description: String, projectId: String?, billable: Bool) async throws -> ClockifyTimeEntry
-    func stopTimeEntry(workspaceId: String, userId: String, timeEntryId: String) async throws -> ClockifyTimeEntry
-    func updateTimeEntry(workspaceId: String, userId: String, timeEntryId: String, description: String, projectId: String?, billable: Bool, start: Date) async throws -> ClockifyTimeEntry
+    func stopRunningTimeEntry(workspaceId: String, userId: String) async throws -> ClockifyTimeEntry
+}
+
+extension ClockifyAPIClientProtocol {
+    func getCurrentUser() async throws -> ClockifyUser {
+        try await getCurrentUser(apiKey: nil)
+    }
 }
 
 final class ClockifyAPIClient: ClockifyAPIClientProtocol {
-    private let baseURL = "https://api.clockify.me/api/v1"
+    private let baseURL = URL(string: "https://api.clockify.me/api/v1")!
     private let session: URLSession
     private let keychainManager: KeychainManager
 
@@ -58,14 +75,22 @@ final class ClockifyAPIClient: ClockifyAPIClientProtocol {
 
     private func makeRequest(
         path: String,
+        query: [URLQueryItem] = [],
         method: String = "GET",
-        body: Encodable? = nil
-    ) async throws -> (Data, HTTPURLResponse) {
-        guard let apiKey = keychainManager.getAPIKey() else {
+        body: (any Encodable)? = nil,
+        apiKey overrideKey: String? = nil
+    ) async throws -> Data {
+        guard let apiKey = overrideKey ?? keychainManager.getAPIKey(), !apiKey.isEmpty else {
             throw ClockifyAPIError.noAPIKey
         }
 
-        guard let url = URL(string: baseURL + path) else {
+        guard var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
+            throw ClockifyAPIError.invalidURL
+        }
+        if !query.isEmpty {
+            components.queryItems = query
+        }
+        guard let url = components.url else {
             throw ClockifyAPIError.invalidURL
         }
 
@@ -74,41 +99,50 @@ final class ClockifyAPIClient: ClockifyAPIClientProtocol {
         request.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        if let body = body {
-            let encoder = JSONEncoder()
-            // Clockify API uses camelCase, not snake_case
-            request.httpBody = try encoder.encode(body)
+        if let body {
+            // Clockify uses camelCase keys, which matches the default encoder.
+            request.httpBody = try JSONEncoder().encode(body)
         }
 
+        let data: Data
+        let response: URLResponse
         do {
-            let (data, response) = try await session.data(for: request)
-
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw ClockifyAPIError.networkError(URLError(.badServerResponse))
-            }
-
-            switch httpResponse.statusCode {
-            case 200...299:
-                return (data, httpResponse)
-            case 401:
-                throw ClockifyAPIError.unauthorized
-            default:
-                let message = String(data: data, encoding: .utf8)
-                throw ClockifyAPIError.serverError(statusCode: httpResponse.statusCode, message: message)
-            }
-        } catch let error as ClockifyAPIError {
-            throw error
+            (data, response) = try await session.data(for: request)
         } catch {
             throw ClockifyAPIError.networkError(error)
         }
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw ClockifyAPIError.networkError(URLError(.badServerResponse))
+        }
+
+        switch httpResponse.statusCode {
+        case 200...299:
+            return data
+        case 401, 403:
+            throw ClockifyAPIError.unauthorized
+        case 404:
+            throw ClockifyAPIError.notFound
+        default:
+            throw ClockifyAPIError.serverError(
+                statusCode: httpResponse.statusCode,
+                message: Self.errorMessage(from: data)
+            )
+        }
+    }
+
+    /// Clockify error bodies look like `{"message": "...", "code": 501}`.
+    private static func errorMessage(from data: Data) -> String? {
+        struct ErrorBody: Decodable { let message: String? }
+        if let body = try? JSONDecoder().decode(ErrorBody.self, from: data), let message = body.message {
+            return message
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        let decoder = JSONDecoder()
-        // Clockify API uses camelCase, not snake_case
-
         do {
-            return try decoder.decode(type, from: data)
+            return try JSONDecoder().decode(type, from: data)
         } catch {
             throw ClockifyAPIError.decodingError(error)
         }
@@ -116,35 +150,48 @@ final class ClockifyAPIClient: ClockifyAPIClientProtocol {
 
     // MARK: - API Methods
 
-    func getCurrentUser() async throws -> ClockifyUser {
-        let (data, _) = try await makeRequest(path: "/user")
+    func getCurrentUser(apiKey: String? = nil) async throws -> ClockifyUser {
+        let data = try await makeRequest(path: "user", apiKey: apiKey)
         return try decode(ClockifyUser.self, from: data)
     }
 
     func getWorkspaces() async throws -> [ClockifyWorkspace] {
-        let (data, _) = try await makeRequest(path: "/workspaces")
+        let data = try await makeRequest(path: "workspaces")
         return try decode([ClockifyWorkspace].self, from: data)
     }
 
     func getProjects(workspaceId: String) async throws -> [ClockifyProject] {
-        let (data, _) = try await makeRequest(path: "/workspaces/\(workspaceId)/projects")
-        return try decode([ClockifyProject].self, from: data)
+        // The endpoint is paginated (50 items by default), so walk every page.
+        let pageSize = 200
+        var page = 1
+        var projects: [ClockifyProject] = []
+
+        while true {
+            let data = try await makeRequest(
+                path: "workspaces/\(workspaceId)/projects",
+                query: [
+                    URLQueryItem(name: "page", value: String(page)),
+                    URLQueryItem(name: "page-size", value: String(pageSize))
+                ]
+            )
+            let batch = try decode([ClockifyProject].self, from: data)
+            projects.append(contentsOf: batch)
+
+            if batch.count < pageSize { break }
+            page += 1
+        }
+
+        return projects
     }
 
     func getCurrentTimer(workspaceId: String, userId: String) async throws -> ClockifyTimeEntry? {
-        // Correct endpoint: Use query parameter in-progress=true
-        let (data, _) = try await makeRequest(
-            path: "/workspaces/\(workspaceId)/user/\(userId)/time-entries?in-progress=true"
+        let data = try await makeRequest(
+            path: "workspaces/\(workspaceId)/user/\(userId)/time-entries",
+            query: [URLQueryItem(name: "in-progress", value: "true")]
         )
 
-        // The endpoint returns an array, get the first item if it exists
-        if data.isEmpty || String(data: data, encoding: .utf8) == "null" || String(data: data, encoding: .utf8) == "[]" {
-            return nil
-        }
-
-        // Response is an array, we want the first item
-        let entries = try decode([ClockifyTimeEntry].self, from: data)
-        return entries.first
+        // The endpoint returns an array (possibly empty) of running entries.
+        return try decode([ClockifyTimeEntry].self, from: data).first
     }
 
     func getTimeEntries(
@@ -152,8 +199,9 @@ final class ClockifyAPIClient: ClockifyAPIClientProtocol {
         userId: String,
         pageSize: Int = 50
     ) async throws -> [ClockifyTimeEntry] {
-        let (data, _) = try await makeRequest(
-            path: "/workspaces/\(workspaceId)/user/\(userId)/time-entries?page-size=\(pageSize)"
+        let data = try await makeRequest(
+            path: "workspaces/\(workspaceId)/user/\(userId)/time-entries",
+            query: [URLQueryItem(name: "page-size", value: String(pageSize))]
         )
         return try decode([ClockifyTimeEntry].self, from: data)
     }
@@ -165,61 +213,22 @@ final class ClockifyAPIClient: ClockifyAPIClientProtocol {
         projectId: String?,
         billable: Bool = false
     ) async throws -> ClockifyTimeEntry {
-        let request = StartTimeEntryRequest(
-            description: description,
-            projectId: projectId,
-            billable: billable
-        )
-
-        let (data, _) = try await makeRequest(
-            path: "/workspaces/\(workspaceId)/user/\(userId)/time-entries",
+        let data = try await makeRequest(
+            path: "workspaces/\(workspaceId)/user/\(userId)/time-entries",
             method: "POST",
-            body: request
+            body: StartTimeEntryRequest(description: description, projectId: projectId, billable: billable)
         )
-
         return try decode(ClockifyTimeEntry.self, from: data)
     }
 
-    func stopTimeEntry(
-        workspaceId: String,
-        userId: String,
-        timeEntryId: String
-    ) async throws -> ClockifyTimeEntry {
-        let request = StopTimeEntryRequest()
-
-        // CORRECT endpoint: PATCH to user's time-entries collection (stops currently running timer)
-        // Note: timeEntryId parameter is not used in path - endpoint stops the running timer automatically
-        let (data, _) = try await makeRequest(
-            path: "/workspaces/\(workspaceId)/user/\(userId)/time-entries",
+    /// Stops whichever timer is currently running for the user.
+    /// Throws `ClockifyAPIError.notFound` when nothing is running.
+    func stopRunningTimeEntry(workspaceId: String, userId: String) async throws -> ClockifyTimeEntry {
+        let data = try await makeRequest(
+            path: "workspaces/\(workspaceId)/user/\(userId)/time-entries",
             method: "PATCH",
-            body: request
+            body: StopTimeEntryRequest()
         )
-
-        return try decode(ClockifyTimeEntry.self, from: data)
-    }
-
-    func updateTimeEntry(
-        workspaceId: String,
-        userId: String,
-        timeEntryId: String,
-        description: String,
-        projectId: String?,
-        billable: Bool,
-        start: Date
-    ) async throws -> ClockifyTimeEntry {
-        let request = UpdateTimeEntryRequest(
-            start: ISO8601DateFormatter().string(from: start),
-            description: description,
-            projectId: projectId,
-            billable: billable
-        )
-
-        let (data, _) = try await makeRequest(
-            path: "/workspaces/\(workspaceId)/user/\(userId)/time-entries/\(timeEntryId)",
-            method: "PUT",
-            body: request
-        )
-
         return try decode(ClockifyTimeEntry.self, from: data)
     }
 }
