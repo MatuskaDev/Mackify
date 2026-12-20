@@ -1,6 +1,6 @@
 //
 //  KeychainManager.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //

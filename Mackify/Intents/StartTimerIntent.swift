@@ -1,13 +1,12 @@
 //
 //  StartTimerIntent.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
 
 import Foundation
 import AppIntents
-import SwiftData
 
 struct StartTimerIntent: AppIntent {
     
@@ -16,20 +15,20 @@ struct StartTimerIntent: AppIntent {
     static var openAppWhenRun: Bool = false
     
     static var parameterSummary: some ParameterSummary {
-        Summary("Start \(\.$taskDescription) in project \(\.$project)")
+        Summary("Start \(\.$taskDescription) in \(\.$project)")
     }
 
     @Parameter(title: "Description", description: "What are you working on?")
     var taskDescription: String
 
-    @Parameter(title: "Project", description: "Select a project")
-    var project: ProjectEntity
+    @Parameter(title: "Project", description: "Leave empty to use your default project")
+    var project: ProjectEntity?
     
     @Dependency
     var appState: AppState
 
     func perform() async throws -> some IntentResult {
-        try await appState.startTimer(description: taskDescription, projectId: project.id, billable: true)
+        try await appState.startTimer(description: taskDescription, projectId: project?.id)
         return .result()
     }
 }

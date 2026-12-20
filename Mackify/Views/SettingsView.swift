@@ -1,10 +1,11 @@
 //
 //  SettingsView.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
 
+import AppKit
 import SwiftUI
 import SwiftData
 
@@ -13,9 +14,9 @@ struct SettingsView: View {
 
     var body: some View {
         TabView {
-            GeneralSettingsView(appState: appState)
+            AccountSettingsView(appState: appState)
                 .tabItem {
-                    Label("General", systemImage: "gear")
+                    Label("Account", systemImage: "person.crop.circle")
                 }
 
             PreferencesSettingsView(appState: appState)
@@ -32,185 +33,140 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - General Settings
-struct GeneralSettingsView: View {
+// MARK: - Account Settings
+struct AccountSettingsView: View {
     @Bindable var appState: AppState
     @Environment(\.modelContext) private var modelContext
     @Query private var settings: [AppSettings]
-    @Query private var projects: [Project]
+    @Query(sort: \Project.name) private var allProjects: [Project]
 
     @State private var apiKey: String = ""
-    @State private var isTestingConnection = false
-    @State private var connectionStatus: String?
+    @State private var isConnecting = false
+    @State private var status: ConnectionStatus?
     @State private var workspaces: [ClockifyWorkspace] = []
-    @State private var selectedWorkspaceId: String?
-    @State private var selectedProjectId: String?
+
+    private enum ConnectionStatus {
+        case success(String)
+        case failure(String)
+    }
 
     private var currentSettings: AppSettings? {
         settings.first
     }
 
+    private var projects: [Project] {
+        allProjects.filter { $0.workspaceId == appState.workspaceId && !$0.archived }
+    }
+
     var body: some View {
         Form {
-            Section("API Configuration") {
+            Section {
                 SecureField("API Key", text: $apiKey)
-                    .onAppear {
-                        apiKey = KeychainManager.shared.getAPIKey() ?? ""
-                    }
 
                 HStack {
-                    Button("Save & Connect") {
-                        Task {
-                            await saveAndConnect()
+                    Button(appState.isConfigured ? "Update Key" : "Connect") {
+                        Task { await connect() }
+                    }
+                    .disabled(apiKey.isEmpty || isConnecting)
+
+                    if appState.isConfigured {
+                        Button("Disconnect", role: .destructive) {
+                            appState.disconnect()
+                            apiKey = ""
+                            workspaces = []
+                            status = nil
                         }
                     }
-                    .disabled(apiKey.isEmpty)
 
-                    Button("Test Connection") {
-                        Task {
-                            await testConnection()
-                        }
-                    }
-                    .disabled(apiKey.isEmpty || isTestingConnection)
-
-                    if isTestingConnection {
+                    if isConnecting {
                         ProgressView()
-                            .scaleEffect(0.7)
+                            .controlSize(.small)
                     }
                 }
 
-                if let status = connectionStatus {
-                    HStack {
-                        Image(systemName: status.contains("Error") || status.contains("Failed") ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .foregroundColor(status.contains("Error") || status.contains("Failed") ? .red : .green)
-                        Text(status)
+                if let status {
+                    switch status {
+                    case .success(let message):
+                        Label(message, systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .font(.caption)
+                    case .failure(let message):
+                        Label(message, systemImage: "xmark.circle.fill")
+                            .foregroundStyle(.red)
                             .font(.caption)
                     }
                 }
+            } header: {
+                Text("Clockify")
+            } footer: {
+                Link("Get an API key from Clockify › Preferences › Advanced",
+                     destination: URL(string: "https://clockify.me/help/troubleshooting/api-key-and-authentication/where-to-generate-api-key-for-account")!)
+                    .font(.caption)
             }
 
-            if !workspaces.isEmpty {
+            if appState.isConfigured && !workspaces.isEmpty {
                 Section("Workspace") {
-                    Picker("Active Workspace", selection: $selectedWorkspaceId) {
-                        ForEach(workspaces, id: \.id) { workspace in
+                    Picker("Active Workspace", selection: Binding(
+                        get: { appState.workspaceId },
+                        set: { newValue in
+                            guard let newValue else { return }
+                            Task { await appState.selectWorkspace(newValue) }
+                        }
+                    )) {
+                        ForEach(workspaces) { workspace in
                             Text(workspace.name).tag(workspace.id as String?)
                         }
                     }
-                    .onChange(of: selectedWorkspaceId) { oldValue, newValue in
-                        if let settings = currentSettings, let workspaceId = newValue {
-                            settings.workspaceId = workspaceId
-                            appState.workspaceId = workspaceId
+
+                    Picker("Default Project", selection: Binding(
+                        get: { currentSettings?.defaultProjectId },
+                        set: { newValue in
+                            currentSettings?.defaultProjectId = newValue
                             try? modelContext.save()
-
-                            // Refresh projects for this workspace
-                            Task {
-                                await loadProjects(workspaceId: workspaceId)
-                            }
+                        }
+                    )) {
+                        Text("None").tag(nil as String?)
+                        ForEach(projects, id: \.id) { project in
+                            Text(project.name).tag(project.id as String?)
                         }
                     }
-
-                    if !projects.isEmpty {
-                        Picker("Default Project", selection: $selectedProjectId) {
-                            Text("None").tag(nil as String?)
-                            ForEach(projects.filter { !$0.archived }, id: \.id) { project in
-                                HStack {
-                                    Circle()
-                                        .fill(Color(hex: project.color) ?? .gray)
-                                        .frame(width: 8, height: 8)
-                                    Text(project.name)
-                                }
-                                .tag(project.id as String?)
-                            }
-                        }
-                        .onChange(of: selectedProjectId) { oldValue, newValue in
-                            if let settings = currentSettings {
-                                settings.defaultProjectId = newValue
-                                try? modelContext.save()
-                                print("💾 Saved default project: \(newValue ?? "nil")")
-                            } else {
-                                print("⚠️ No settings to save default project to")
-                            }
-                        }
-                    }
+                    .disabled(projects.isEmpty)
                 }
             }
         }
         .formStyle(.grouped)
         .padding()
-        .onAppear {
-            selectedWorkspaceId = currentSettings?.workspaceId
-            selectedProjectId = currentSettings?.defaultProjectId
+        .task {
+            apiKey = KeychainManager.shared.getAPIKey() ?? ""
+            await loadWorkspaces()
         }
     }
 
-    private func saveAndConnect() async {
+    private func connect() async {
+        isConnecting = true
+        defer { isConnecting = false }
+
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
         do {
-            try KeychainManager.shared.saveAPIKey(apiKey)
-            connectionStatus = "Connecting..."
+            // Validate the key before saving it so a typo doesn't replace a working key.
+            let user = try await appState.apiClient.getCurrentUser(apiKey: key)
+            try KeychainManager.shared.saveAPIKey(key)
+            try await appState.connect()
+            await loadWorkspaces()
+            await appState.syncManager?.sync()
+            status = .success("Connected as \(user.name) (\(user.email))")
+        } catch {
+            status = .failure(error.localizedDescription)
+        }
+    }
 
-            try await appState.loadUserSettings()
-
-            // Load workspaces
+    private func loadWorkspaces() async {
+        guard appState.isConfigured else { return }
+        do {
             workspaces = try await appState.apiClient.getWorkspaces()
-            selectedWorkspaceId = appState.workspaceId
-
-            // Load projects
-            if let workspaceId = appState.workspaceId {
-                await loadProjects(workspaceId: workspaceId)
-            }
-
-            try await appState.refresh()
-
-            if let user = appState.userId {
-                connectionStatus = "Connected successfully!"
-            }
         } catch {
-            connectionStatus = "Error: \(error.localizedDescription)"
-        }
-    }
-
-    private func testConnection() async {
-        isTestingConnection = true
-        connectionStatus = "Testing connection..."
-
-        do {
-            let user = try await appState.apiClient.getCurrentUser()
-            connectionStatus = "✓ Connected as \(user.name) (\(user.email))"
-        } catch {
-            connectionStatus = "Error: \(error.localizedDescription)"
-        }
-
-        isTestingConnection = false
-    }
-
-    private func loadProjects(workspaceId: String) async {
-        do {
-            let apiProjects = try await appState.apiClient.getProjects(workspaceId: workspaceId)
-
-            for apiProject in apiProjects {
-                let descriptor = FetchDescriptor<Project>(
-                    predicate: #Predicate { $0.id == apiProject.id }
-                )
-
-                if let existing = try? modelContext.fetch(descriptor).first {
-                    existing.name = apiProject.name
-                    existing.color = apiProject.color
-                    existing.archived = apiProject.archived
-                } else {
-                    let project = Project(
-                        id: apiProject.id,
-                        name: apiProject.name,
-                        color: apiProject.color,
-                        workspaceId: workspaceId,
-                        archived: apiProject.archived
-                    )
-                    modelContext.insert(project)
-                }
-            }
-
-            try modelContext.save()
-        } catch {
-            print("Error loading projects: \(error)")
+            status = .failure(error.localizedDescription)
         }
     }
 }
@@ -221,127 +177,120 @@ struct PreferencesSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var settings: [AppSettings]
 
+    @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var launchAtLoginError: String?
+
     private var currentSettings: AppSettings? {
         settings.first
+    }
+
+    private func update(_ change: (AppSettings) -> Void) {
+        guard let settings = currentSettings ?? appState.settings() else { return }
+        change(settings)
+        try? modelContext.save()
+        appState.applyPreferences()
     }
 
     var body: some View {
         Form {
             Section("General") {
-
-                Toggle("Show duration in menu bar", isOn: Binding(
-                    get: { currentSettings?.showDurationInMenuBar ?? true },
+                Toggle("Launch at login", isOn: Binding(
+                    get: { launchAtLogin },
                     set: { newValue in
-                        if let settings = currentSettings {
-                            settings.showDurationInMenuBar = newValue
-                            try? modelContext.save()
+                        do {
+                            try LaunchAtLogin.setEnabled(newValue)
+                            launchAtLoginError = nil
+                        } catch {
+                            launchAtLoginError = error.localizedDescription
                         }
+                        launchAtLogin = LaunchAtLogin.isEnabled
                     }
+                ))
+
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                Toggle("Show timer in menu bar", isOn: Binding(
+                    get: { currentSettings?.showDurationInMenuBar ?? true },
+                    set: { newValue in update { $0.showDurationInMenuBar = newValue } }
                 ))
             }
 
-            Section("Notifications") {
-                Toggle("Enable reminders", isOn: Binding(
+            Section {
+                Toggle("Remind me when no timer is running", isOn: Binding(
                     get: { currentSettings?.remindersEnabled ?? true },
-                    set: { newValue in
-                        if let settings = currentSettings {
-                            settings.remindersEnabled = newValue
-                            try? modelContext.save()
-                        }
-                    }
+                    set: { newValue in update { $0.remindersEnabled = newValue } }
                 ))
 
-                Picker("Reminder interval", selection: Binding(
-                    get: { currentSettings?.reminderInterval ?? 7200.0 },
-                    set: { newValue in
-                        if let settings = currentSettings {
-                            settings.reminderInterval = newValue
-                            try? modelContext.save()
-                        }
-                    }
+                Picker("Remind every", selection: Binding(
+                    get: { currentSettings?.reminderInterval ?? 7200 },
+                    set: { newValue in update { $0.reminderInterval = newValue } }
                 )) {
+                    Text("30 minutes").tag(1800.0)
                     Text("1 hour").tag(3600.0)
                     Text("2 hours").tag(7200.0)
                     Text("4 hours").tag(14400.0)
-                    Text("Disabled").tag(0.0)
                 }
                 .disabled(!(currentSettings?.remindersEnabled ?? true))
-            }
-
-            Section("Shortcuts") {
-                Toggle("Enable global hotkeys", isOn: Binding(
-                    get: { currentSettings?.globalHotkeysEnabled ?? true },
-                    set: { newValue in
-                        if let settings = currentSettings {
-                            settings.globalHotkeysEnabled = newValue
-                            try? modelContext.save()
-                        }
-                    }
-                ))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("⌃⌘T - Toggle timer")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("⌃⌘N - Start new timer")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .padding(.top, 4)
+            } header: {
+                Text("Reminders")
+            } footer: {
+                Text("Reminders are sent as notifications. You can manage them in System Settings › Notifications.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .padding()
+        .onAppear {
+            launchAtLogin = LaunchAtLogin.isEnabled
+        }
     }
 }
 
 // MARK: - About Settings
 struct AboutSettingsView: View {
-    var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "clock.fill")
-                .font(.system(size: 64))
-                .foregroundColor(.accentColor)
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "–"
+        let build = info?["CFBundleVersion"] as? String ?? "–"
+        return "Version \(short) (\(build))"
+    }
 
-            Text("Clockify Menu Bar")
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 96, height: 96)
+
+            Text("Mackify")
                 .font(.title)
 
-            Text("Version 1.0.0")
+            Text(version)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
 
-            Text("A native macOS menu bar app for Clockify time tracking with Spotlight integration")
+            Text("A native macOS menu bar app for Clockify time tracking, with Spotlight and Shortcuts integration.")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
 
-            Divider()
-                .padding(.horizontal, 40)
-
-            VStack(spacing: 8) {
-                Text("Features")
-                    .font(.headline)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Menu bar timer control", systemImage: "clock")
-                    Label("Spotlight search integration", systemImage: "magnifyingglass")
-                    Label("Global keyboard shortcuts", systemImage: "keyboard")
-                    Label("Smart timer suggestions", systemImage: "sparkles")
-                }
-                .font(.caption)
-                .foregroundColor(.secondary)
-            }
-
             Spacer()
 
-            VStack(spacing: 8) {
-                Link("Get your Clockify API key", destination: URL(string: "https://app.clockify.me/user/settings")!)
-                    .font(.footnote)
-
-                Link("Report an issue", destination: URL(string: "https://github.com")!)
-                    .font(.footnote)
+            HStack(spacing: 16) {
+                Link("Source code", destination: URL(string: "https://github.com/MatuskaDev/Mackify")!)
+                Link("Report an issue", destination: URL(string: "https://github.com/MatuskaDev/Mackify/issues")!)
             }
+            .font(.footnote)
+
+            Text("Mackify is an independent project and is not affiliated with Clockify or CAKE.com.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)

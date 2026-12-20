@@ -1,6 +1,6 @@
 //
 //  AppSettings.swift
-//  ClockifyApp
+//  Mackify
 //
 //  Created by Lukáš Matuška on 11.02.2026.
 //
@@ -16,8 +16,6 @@ final class AppSettings {
     var remindersEnabled: Bool
     var reminderInterval: TimeInterval
     var showDurationInMenuBar: Bool
-    var launchAtLogin: Bool
-    var globalHotkeysEnabled: Bool
 
     init(
         workspaceId: String? = nil,
@@ -25,9 +23,7 @@ final class AppSettings {
         defaultProjectId: String? = nil,
         remindersEnabled: Bool = true,
         reminderInterval: TimeInterval = 7200, // 2 hours
-        showDurationInMenuBar: Bool = true,
-        launchAtLogin: Bool = false,
-        globalHotkeysEnabled: Bool = true
+        showDurationInMenuBar: Bool = true
     ) {
         self.workspaceId = workspaceId
         self.userId = userId
@@ -35,7 +31,5 @@ final class AppSettings {
         self.remindersEnabled = remindersEnabled
         self.reminderInterval = reminderInterval
         self.showDurationInMenuBar = showDurationInMenuBar
-        self.launchAtLogin = launchAtLogin
-        self.globalHotkeysEnabled = globalHotkeysEnabled
     }
 }
