@@ -63,7 +63,7 @@ jobs:
           missing=0
           for name in APPLE_TEAM_ID NOTARY_KEY_ID NOTARY_ISSUER_ID CERT CERT_PASSWORD NOTARY_KEY; do
             if [ -z "${!name}" ]; then
-              echo "::error::Missing secret for $name. See the Releasing section of the README."
+              echo "::error::Missing secret for $name. See RELEASING.md."
               missing=1
             fi
           done

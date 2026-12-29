@@ -13,7 +13,7 @@
   <a href="https://github.com/MatuskaDev/Mackify/releases/latest"><img src="https://img.shields.io/github/v/release/MatuskaDev/Mackify?label=download" alt="Latest release"></a>
   <a href="https://github.com/MatuskaDev/Mackify/actions/workflows/build.yml"><img src="https://github.com/MatuskaDev/Mackify/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-blue" alt="macOS 15+">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 License"></a>
 </p>
 
 ---
@@ -125,48 +125,17 @@ Mackify/
 └── Views/         SwiftUI menu bar and settings views
 ```
 
-## Releasing
-
-Releases are built by [GitHub Actions](.github/workflows/release.yml). Pushing a tag such as `v1.2.0` builds the app, signs it with a Developer ID certificate, notarizes and staples it, and publishes a GitHub Release with a DMG, a ZIP and SHA-256 checksums. The version number comes from the tag. Tags with a suffix, like `v1.2.0-beta.1`, are published as pre-releases.
-
-```sh
-git tag v1.2.0
-git push origin v1.2.0
-```
-
-You can also run the **Release** workflow manually from the Actions tab to get a signed, notarized build as a workflow artifact without publishing a release.
-
-### Required repository secrets
-
-Add these under **Settings › Secrets and variables › Actions** (or with `gh secret set <NAME>`):
-
-| Secret | What it is |
-| --- | --- |
-| `APPLE_TEAM_ID` | Your 10-character Apple Developer Team ID ([Membership details](https://developer.apple.com/account#MembershipDetailsCard)). |
-| `DEVELOPER_ID_CERTIFICATE_P12` | Your **Developer ID Application** certificate *and its private key*, exported as a `.p12` file and base64-encoded. |
-| `DEVELOPER_ID_CERTIFICATE_PASSWORD` | The password you set when exporting the `.p12`. |
-| `NOTARY_KEY_P8` | An App Store Connect API key (`AuthKey_XXXXXXXXXX.p8`), base64-encoded. |
-| `NOTARY_KEY_ID` | The Key ID of that API key. |
-| `NOTARY_ISSUER_ID` | The Issuer ID shown above the list of API keys. |
-
-**Developer ID certificate.** If you don't have one yet, create it in Xcode under **Settings › Accounts › Manage Certificates › + › Developer ID Application** (this needs the Account Holder role). Then, in Keychain Access, find the *Developer ID Application* certificate under **My Certificates**, right-click it and choose **Export** to save a `.p12` with a password. Encode it with:
-
-```sh
-base64 -i DeveloperID.p12 | pbcopy
-```
-
-**Notary API key.** In [App Store Connect › Users and Access › Integrations › App Store Connect API](https://appstoreconnect.apple.com/access/integrations/api), create a team key with the **Developer** role and download the `.p8` file (you can only download it once). Encode it with:
-
-```sh
-base64 -i AuthKey_XXXXXXXXXX.p8 | pbcopy
-```
-
 ## Contributing
 
-Bug reports and pull requests are welcome. Please [open an issue](https://github.com/MatuskaDev/Mackify/issues) first for larger changes. Every pull request is built by CI.
+Bug reports, ideas and pull requests are welcome.
+
+- **Found a bug or have an idea?** [Open an issue](https://github.com/MatuskaDev/Mackify/issues). For bugs, include your macOS version, the Mackify version (Settings › About) and steps to reproduce.
+- **Want to send a fix?** Fork the repo, create a branch, and open a pull request against `main`. For larger changes, open an issue first so we can agree on the approach.
+- Every pull request is built by CI, so make sure the project builds without warnings.
+- Logs are written with `os.Logger`. Filter Console.app by the `dev.matuska.Mackify` subsystem to see them while debugging.
 
 ## License
 
-Mackify is available under the [MIT License](LICENSE).
+Copyright © 2026 Lukáš Matuška. Mackify is free software, licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You can use, study, change and share it, and any distributed changes must stay under the same license.
 
 Mackify is an independent project and is not affiliated with, endorsed by or sponsored by Clockify or CAKE.com. Clockify is a trademark of its respective owner.

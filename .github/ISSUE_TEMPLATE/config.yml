@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Clockify account or API questions
+    url: https://clockify.me/help
+    about: Mackify is an independent app. For questions about Clockify itself, see the Clockify help center.
