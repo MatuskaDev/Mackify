@@ -13,7 +13,7 @@
   <a href="https://github.com/MatuskaDev/Mackify/releases/latest"><img src="https://img.shields.io/github/v/release/MatuskaDev/Mackify?label=download" alt="Latest release"></a>
   <a href="https://github.com/MatuskaDev/Mackify/actions/workflows/build.yml"><img src="https://github.com/MatuskaDev/Mackify/actions/workflows/build.yml/badge.svg" alt="Build status"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B-blue" alt="macOS 15+">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0 License"></a>
 </p>
 
 ---
@@ -136,6 +136,6 @@ Bug reports, ideas and pull requests are welcome.
 
 ## License
 
-Mackify is available under the [MIT License](LICENSE).
+Copyright © 2026 Lukáš Matuška. Mackify is free software, licensed under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You can use, study, change and share it, and any distributed changes must stay under the same license.
 
 Mackify is an independent project and is not affiliated with, endorsed by or sponsored by Clockify or CAKE.com. Clockify is a trademark of its respective owner.
